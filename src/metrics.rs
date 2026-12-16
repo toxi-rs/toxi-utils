@@ -59,6 +59,12 @@ pub struct MetricsRegistry {
     route_metrics: RwLock<HashMap<String, Arc<RouteMetrics>>>,
 }
 
+impl Default for MetricsRegistry {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl MetricsRegistry {
     /// Create an empty `MetricsRegistry` with no route metrics registered
     pub fn new() -> Self {
