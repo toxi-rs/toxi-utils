@@ -6,6 +6,8 @@ authors = ["Meshack Bahati Ouma <bahatikylemeshack@gmail.com>"]
 description = "Utility functions and helpers for the Toxi web framework"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/toxi-rs/toxi-utils"
+homepage = "https://rust-toxi.dev"
+documentation = "https://rust-toxi.dev/docs/toxi-utils"
 keywords = ["utilities", "helpers", "web", "framework", "rust"]
 categories = ["web-programming"]
 
