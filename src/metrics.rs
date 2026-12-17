@@ -53,6 +53,19 @@ pub struct RouteMetrics {
 /// registry.decrement_concurrent();
 /// assert_eq!(registry.concurrent_requests(), 0);
 /// ```
+/// How many distinct keys the registry will track.
+///
+/// The key is whatever the caller passes, and the middleware passes the
+/// request path. A path carries ids, and a scanner carries whatever it likes,
+/// so without a ceiling the map grows for the life of the process and every
+/// new key takes the write lock across all cores. Past this many keys the
+/// rest are counted together under [`OTHER_ROUTES`], which keeps the totals
+/// honest while the memory stops growing.
+pub const MAX_TRACKED_ROUTES: usize = 1024;
+
+/// Where requests go once [`MAX_TRACKED_ROUTES`] distinct keys are known.
+pub const OTHER_ROUTES: &str = "<other>";
+
 #[derive(Debug)]
 pub struct MetricsRegistry {
     concurrent_requests: AtomicU64,
@@ -114,9 +127,21 @@ impl MetricsRegistry {
             } else {
                 drop(read);
                 let mut write = self.route_metrics.write();
-                write.entry(path.to_string())
-                    .or_insert_with(|| Arc::new(RouteMetrics::default()))
-                    .clone()
+                // Re-check: another thread may have inserted it while the
+                // read lock was being traded for the write lock.
+                if let Some(metric) = write.get(path) {
+                    metric.clone()
+                } else if write.len() >= MAX_TRACKED_ROUTES {
+                    write
+                        .entry(OTHER_ROUTES.to_string())
+                        .or_insert_with(|| Arc::new(RouteMetrics::default()))
+                        .clone()
+                } else {
+                    write
+                        .entry(path.to_string())
+                        .or_insert_with(|| Arc::new(RouteMetrics::default()))
+                        .clone()
+                }
             }
         };
 
@@ -195,4 +220,29 @@ pub fn render_prometheus() -> String {
     output.push_str(&format!("toxi_requests_concurrent {}\n", concurrent));
 
     output
+}
+
+#[cfg(test)]
+mod registry_bounds {
+    use super::*;
+
+    #[test]
+    fn distinct_paths_cannot_grow_the_map_without_end() {
+        let registry = MetricsRegistry::new();
+        for i in 0..(MAX_TRACKED_ROUTES * 3) {
+            registry.record_request(&format!("/scan/{i}"), 1, true);
+        }
+
+        let snapshot = registry.get_snapshot();
+        assert!(
+            snapshot.len() <= MAX_TRACKED_ROUTES + 1,
+            "registry grew to {} keys",
+            snapshot.len()
+        );
+
+        // Nothing is lost: the overflow is counted, just not keyed.
+        let counted: u64 = snapshot.values().map(|(count, _, _, _)| *count).sum();
+        assert_eq!(counted, (MAX_TRACKED_ROUTES * 3) as u64);
+        assert!(snapshot.contains_key(OTHER_ROUTES));
+    }
 }
