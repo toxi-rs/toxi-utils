@@ -403,7 +403,7 @@ dependencies = [
 
 [[package]]
 name = "toxi-utils"
-version = "3.1.1"
+version = "4.0.0"
 dependencies = [
  "base64",
  "chrono",

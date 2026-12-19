@@ -12,7 +12,7 @@
 //! assert_eq!(id.len(), 36);
 //! ```
 
-/// Date and time utilities — `now`, `format_date`, `parse_date`, timestamps, expiry checks
+/// Date and time utilities, `now`, `format_date`, `parse_date`, timestamps, expiry checks
 ///
 /// ```rust
 /// use toxi_utils::date::{now, unix_timestamp, is_expired};
@@ -22,7 +22,7 @@
 /// ```
 pub mod date;
 
-/// ID generation — UUIDv4, short IDs, numeric IDs
+/// ID generation, UUIDv4, short IDs, numeric IDs
 ///
 /// ```rust
 /// use toxi_utils::id::generate_uuid;
@@ -32,7 +32,7 @@ pub mod date;
 /// ```
 pub mod id;
 
-/// String manipulation — slugify, truncate, capitalize, random strings, case conversion
+/// String manipulation, slugify, truncate, capitalize, random strings, case conversion
 ///
 /// ```rust
 /// use toxi_utils::string::slugify;
@@ -41,7 +41,7 @@ pub mod id;
 /// ```
 pub mod string;
 
-/// Validation helpers — email, URL, phone, alphanumeric, length checks
+/// Validation helpers, email, URL, phone, alphanumeric, length checks
 ///
 /// ```rust
 /// use toxi_utils::validation::is_email;
@@ -60,7 +60,7 @@ pub use validation::{
     length_between,
 };
 
-/// Request-level metrics registry — route counts, durations, error tracking
+/// Request-level metrics registry, route counts, durations, error tracking
 ///
 /// ```rust
 /// use toxi_utils::metrics::{MetricsRegistry, RouteMetrics};
