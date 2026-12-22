@@ -1,9 +1,8 @@
 //! # Toxi Utils
 //!
-//! Common utilities for the Toxi framework including string helpers,
-//! date/time utilities, ID generation, and validation helpers.
-//!
-//! # Usage
+//! Small helpers the rest of Toxi uses: dates, ids, string munging,
+//! validation predicates and a request metrics registry. No HTTP, no async,
+//! no dependency on the rest of the framework.
 //!
 //! ```rust
 //! use toxi_utils::generate_uuid;
@@ -11,6 +10,32 @@
 //! let id = generate_uuid();
 //! assert_eq!(id.len(), 36);
 //! ```
+//!
+//! ## Where to look
+//!
+//! | Module | What is in it |
+//! |---|---|
+//! | [`date`] | `now`, `format_date`, `parse_date`, timestamps, `is_expired` |
+//! | [`id`] | UUIDs, short ids, numeric ids |
+//! | [`string`] | `slugify`, `truncate`, `capitalize`, case conversion |
+//! | [`validation`] | email, URL, phone, alphanumeric and length predicates |
+//! | [`metrics`] | per route counters and Prometheus rendering |
+//!
+//! ## What this crate is not
+//!
+//! The validators are predicates, not a validation framework: they answer
+//! yes or no and carry no reason. [`string::random_string`],
+//! [`id::generate_short_id`] and [`id::generate_numeric_id`] are for slugs,
+//! fixtures and one time codes, and none of them enforces a minimum length;
+//! a token that has to resist guessing belongs in
+//! `toxi_security::secure_token`. Nothing here opens a socket, reads a file
+//! or touches an environment variable.
+//!
+//! The README has the long form, including every edge the predicates have.
+
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+pub struct ReadmeExamples;
 
 /// Date and time utilities, `now`, `format_date`, `parse_date`, timestamps, expiry checks
 ///

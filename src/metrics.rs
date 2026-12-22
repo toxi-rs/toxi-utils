@@ -39,20 +39,6 @@ pub struct RouteMetrics {
     pub total_duration_ms: AtomicU64,
 }
 
-/// Global registry for all monitored performance metrics
-///
-/// Provides concurrent access to per-route counters and a global
-/// concurrent-request gauge.
-///
-/// ```rust
-/// use toxi_utils::metrics::MetricsRegistry;
-///
-/// let registry = MetricsRegistry::new();
-/// registry.increment_concurrent();
-/// registry.record_request("/api/data", 42, true);
-/// registry.decrement_concurrent();
-/// assert_eq!(registry.concurrent_requests(), 0);
-/// ```
 /// How many distinct keys the registry will track.
 ///
 /// The key is whatever the caller passes, and the middleware passes the
@@ -64,8 +50,37 @@ pub struct RouteMetrics {
 pub const MAX_TRACKED_ROUTES: usize = 1024;
 
 /// Where requests go once [`MAX_TRACKED_ROUTES`] distinct keys are known.
+///
+/// ```rust
+/// use toxi_utils::metrics::{MetricsRegistry, MAX_TRACKED_ROUTES, OTHER_ROUTES};
+///
+/// let registry = MetricsRegistry::new();
+/// for i in 0..(MAX_TRACKED_ROUTES + 10) {
+///     registry.record_request(&format!("/scan/{i}"), 1, true);
+/// }
+///
+/// let snapshot = registry.get_snapshot();
+/// assert!(snapshot.contains_key(OTHER_ROUTES));
+/// assert!(snapshot.len() <= MAX_TRACKED_ROUTES + 1);
+/// ```
 pub const OTHER_ROUTES: &str = "<other>";
 
+/// Global registry for all monitored performance metrics
+///
+/// Provides concurrent access to per-route counters and a global
+/// concurrent-request gauge. Keys are whatever the caller passes; the
+/// registry holds at most [`MAX_TRACKED_ROUTES`] of them and counts the
+/// rest under [`OTHER_ROUTES`].
+///
+/// ```rust
+/// use toxi_utils::metrics::MetricsRegistry;
+///
+/// let registry = MetricsRegistry::new();
+/// registry.increment_concurrent();
+/// registry.record_request("/api/data", 42, true);
+/// registry.decrement_concurrent();
+/// assert_eq!(registry.concurrent_requests(), 0);
+/// ```
 #[derive(Debug)]
 pub struct MetricsRegistry {
     concurrent_requests: AtomicU64,
@@ -88,16 +103,31 @@ impl MetricsRegistry {
     }
 
     /// Atomically increment the concurrent request counter
+    ///
+    /// Pair every call with [`MetricsRegistry::decrement_concurrent`] on
+    /// every exit path, error included, or the gauge drifts upward and
+    /// never comes back down.
     pub fn increment_concurrent(&self) {
         self.concurrent_requests.fetch_add(1, Ordering::Relaxed);
     }
 
     /// Atomically decrement the concurrent request counter
+    ///
+    /// Decrementing past zero wraps, because the counter is a `u64`.
     pub fn decrement_concurrent(&self) {
         self.concurrent_requests.fetch_sub(1, Ordering::Relaxed);
     }
 
     /// Read the current concurrent request count
+    ///
+    /// ```rust
+    /// use toxi_utils::metrics::MetricsRegistry;
+    ///
+    /// let registry = MetricsRegistry::new();
+    /// assert_eq!(registry.concurrent_requests(), 0);
+    /// registry.increment_concurrent();
+    /// assert_eq!(registry.concurrent_requests(), 1);
+    /// ```
     pub fn concurrent_requests(&self) -> u64 {
         self.concurrent_requests.load(Ordering::Relaxed)
     }
@@ -106,6 +136,12 @@ impl MetricsRegistry {
     ///
     /// Uses a double-checked lock pattern: tries a read-lock first, then upgrades
     /// to a write-lock only if the route does not yet exist.
+    ///
+    /// Pass the route pattern, `/users/{id}`, rather than the path that was
+    /// asked for, `/users/4192`. The registry tracks at most
+    /// [`MAX_TRACKED_ROUTES`] distinct keys and counts everything after that
+    /// under [`OTHER_ROUTES`], so a key carrying ids spends the budget on
+    /// them.
     ///
     /// ```rust
     /// use toxi_utils::metrics::MetricsRegistry;
@@ -195,11 +231,34 @@ pub static GLOBAL_METRICS: Lazy<MetricsRegistry> = Lazy::new(MetricsRegistry::ne
 
 /// Render all metrics as Prometheus text format
 ///
-/// Each route becomes:
+/// Renders [`GLOBAL_METRICS`], not a registry you pass in. Each key becomes
+/// four lines:
+///
 /// ```prometheus
-/// toxi_requests_total{path="/api/status"} 42
+/// toxi_requests_total{path="/api/status",result="success"} 40
+/// toxi_requests_total{path="/api/status",result="error"} 2
 /// toxi_request_duration_ms{path="/api/status"} 1250
-/// toxi_requests_concurrent 3
+/// toxi_request_count{path="/api/status"} 42
+/// ```
+///
+/// followed by one `toxi_requests_concurrent` gauge for the process.
+/// `toxi_request_duration_ms` is a running total rather than an average, so
+/// divide it by `toxi_request_count` over the same window for a mean.
+///
+/// Label values are written as they were recorded, with no escaping, so a
+/// key holding a quote, a backslash or a newline produces text Prometheus
+/// will not parse.
+///
+/// ```rust
+/// use toxi_utils::metrics::{render_prometheus, GLOBAL_METRICS};
+///
+/// GLOBAL_METRICS.record_request("/doc-render-example", 3, true);
+/// let body = render_prometheus();
+///
+/// assert!(body.contains(
+///     r#"toxi_requests_total{path="/doc-render-example",result="success"}"#
+/// ));
+/// assert!(body.contains("toxi_requests_concurrent"));
 /// ```
 pub fn render_prometheus() -> String {
     let snapshot = GLOBAL_METRICS.get_snapshot();
