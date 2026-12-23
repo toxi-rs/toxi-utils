@@ -78,7 +78,11 @@ pub const OTHER_ROUTES: &str = "<other>";
 /// let registry = MetricsRegistry::new();
 /// registry.increment_concurrent();
 /// registry.record_request("/api/data", 42, true);
-/// registry.decrement_concurrent();
+/// assert!(registry.decrement_concurrent());
+/// assert_eq!(registry.concurrent_requests(), 0);
+///
+/// // Nothing in flight, so nothing to take away.
+/// assert!(!registry.decrement_concurrent());
 /// assert_eq!(registry.concurrent_requests(), 0);
 /// ```
 #[derive(Debug)]
@@ -111,11 +115,28 @@ impl MetricsRegistry {
         self.concurrent_requests.fetch_add(1, Ordering::Relaxed);
     }
 
-    /// Atomically decrement the concurrent request counter
+    /// Atomically decrement the concurrent request counter.
     ///
-    /// Decrementing past zero wraps, because the counter is a `u64`.
-    pub fn decrement_concurrent(&self) {
-        self.concurrent_requests.fetch_sub(1, Ordering::Relaxed);
+    /// Returns whether there was anything in flight to decrement. A
+    /// `false` is a decrement with no matching
+    /// [`increment_concurrent`](MetricsRegistry::increment_concurrent),
+    /// and the gauge stays at zero rather than wrapping to `u64::MAX`.
+    pub fn decrement_concurrent(&self) -> bool {
+        let mut current = self.concurrent_requests.load(Ordering::Relaxed);
+        loop {
+            let Some(next) = current.checked_sub(1) else {
+                return false;
+            };
+            match self.concurrent_requests.compare_exchange_weak(
+                current,
+                next,
+                Ordering::Relaxed,
+                Ordering::Relaxed,
+            ) {
+                Ok(_) => return true,
+                Err(seen) => current = seen,
+            }
+        }
     }
 
     /// Read the current concurrent request count
@@ -229,25 +250,45 @@ impl MetricsRegistry {
 /// ```
 pub static GLOBAL_METRICS: Lazy<MetricsRegistry> = Lazy::new(MetricsRegistry::new);
 
+/// Escape a label value the way the text exposition format wants it.
+///
+/// A backslash, a double quote and a line feed are the three characters
+/// that would otherwise end the value early or end the line.
+fn escape_label(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for c in value.chars() {
+        match c {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '\n' => out.push_str("\\n"),
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
 /// Render all metrics as Prometheus text format
 ///
-/// Renders [`GLOBAL_METRICS`], not a registry you pass in. Each key becomes
-/// four lines:
+/// Renders [`GLOBAL_METRICS`], not a registry you pass in. Four series,
+/// each with its own `# HELP` and `# TYPE` and all of its samples
+/// together, which is the grouping the text exposition format asks for:
 ///
 /// ```prometheus
+/// # HELP toxi_requests_total Requests per route, by outcome
+/// # TYPE toxi_requests_total counter
 /// toxi_requests_total{path="/api/status",result="success"} 40
 /// toxi_requests_total{path="/api/status",result="error"} 2
-/// toxi_request_duration_ms{path="/api/status"} 1250
-/// toxi_request_count{path="/api/status"} 42
 /// ```
 ///
-/// followed by one `toxi_requests_concurrent` gauge for the process.
-/// `toxi_request_duration_ms` is a running total rather than an average, so
-/// divide it by `toxi_request_count` over the same window for a mean.
+/// then `toxi_request_duration_ms`, `toxi_request_count`, and one
+/// `toxi_requests_concurrent` gauge for the process.
 ///
-/// Label values are written as they were recorded, with no escaping, so a
-/// key holding a quote, a backslash or a newline produces text Prometheus
-/// will not parse.
+/// `toxi_request_duration_ms` is declared a counter, because it is a
+/// running total and not an average. Divide it by `toxi_request_count`
+/// over the same window for a mean.
+///
+/// Label values are escaped, so a key holding a quote, a backslash or a
+/// newline still renders as one parseable sample on one line.
 ///
 /// ```rust
 /// use toxi_utils::metrics::{render_prometheus, GLOBAL_METRICS};
@@ -258,19 +299,44 @@ pub static GLOBAL_METRICS: Lazy<MetricsRegistry> = Lazy::new(MetricsRegistry::ne
 /// assert!(body.contains(
 ///     r#"toxi_requests_total{path="/doc-render-example",result="success"}"#
 /// ));
-/// assert!(body.contains("toxi_requests_concurrent"));
+/// assert!(body.contains("# TYPE toxi_request_duration_ms counter"));
+/// assert!(body.contains("# TYPE toxi_requests_concurrent gauge"));
 /// ```
 pub fn render_prometheus() -> String {
-    let snapshot = GLOBAL_METRICS.get_snapshot();
     let concurrent = GLOBAL_METRICS.concurrent_requests();
+    let series: Vec<(String, (u64, u64, u64, u64))> = GLOBAL_METRICS
+        .get_snapshot()
+        .into_iter()
+        .map(|(path, counts)| (escape_label(&path), counts))
+        .collect();
+
     let mut output = String::new();
 
-    output.push_str("# HELP toxi_requests_total Total requests per route\n");
+    output.push_str("# HELP toxi_requests_total Requests per route, by outcome\n");
     output.push_str("# TYPE toxi_requests_total counter\n");
-    for (path, (count, success, errors, duration)) in &snapshot {
-        output.push_str(&format!("toxi_requests_total{{path=\"{}\",result=\"success\"}} {}\n", path, success));
-        output.push_str(&format!("toxi_requests_total{{path=\"{}\",result=\"error\"}} {}\n", path, errors));
-        output.push_str(&format!("toxi_request_duration_ms{{path=\"{}\"}} {}\n", path, duration));
+    for (path, (_, success, errors, _)) in &series {
+        output.push_str(&format!(
+            "toxi_requests_total{{path=\"{}\",result=\"success\"}} {}\n",
+            path, success
+        ));
+        output.push_str(&format!(
+            "toxi_requests_total{{path=\"{}\",result=\"error\"}} {}\n",
+            path, errors
+        ));
+    }
+
+    output.push_str("# HELP toxi_request_duration_ms Time spent in a route, summed, in milliseconds\n");
+    output.push_str("# TYPE toxi_request_duration_ms counter\n");
+    for (path, (_, _, _, duration)) in &series {
+        output.push_str(&format!(
+            "toxi_request_duration_ms{{path=\"{}\"}} {}\n",
+            path, duration
+        ));
+    }
+
+    output.push_str("# HELP toxi_request_count Requests per route, both outcomes\n");
+    output.push_str("# TYPE toxi_request_count counter\n");
+    for (path, (count, _, _, _)) in &series {
         output.push_str(&format!("toxi_request_count{{path=\"{}\"}} {}\n", path, count));
     }
 
@@ -303,5 +369,69 @@ mod registry_bounds {
         let counted: u64 = snapshot.values().map(|(count, _, _, _)| *count).sum();
         assert_eq!(counted, (MAX_TRACKED_ROUTES * 3) as u64);
         assert!(snapshot.contains_key(OTHER_ROUTES));
+    }
+}
+
+#[cfg(test)]
+mod exposition {
+    use super::*;
+
+    #[test]
+    fn a_label_value_with_a_quote_is_escaped() {
+        let key = r#"/odd"key\with
+newline"#;
+        GLOBAL_METRICS.record_request(key, 1, true);
+        let body = render_prometheus();
+
+        let line = body
+            .lines()
+            .find(|l| l.starts_with("toxi_requests_total{path=\"/odd"))
+            .expect("the key was recorded");
+        assert!(
+            line.contains(r#"path="/odd\"key\\with\nnewline""#),
+            "unparseable label: {line}"
+        );
+        // One sample per line, whatever the key held.
+        assert_eq!(body.lines().filter(|l| l.contains("/odd")).count(), 4);
+    }
+
+    #[test]
+    fn every_series_declares_itself() {
+        GLOBAL_METRICS.record_request("/declared", 1, true);
+        let body = render_prometheus();
+
+        for series in [
+            "toxi_requests_total",
+            "toxi_request_duration_ms",
+            "toxi_request_count",
+            "toxi_requests_concurrent",
+        ] {
+            assert!(body.contains(&format!("# HELP {series} ")), "no HELP for {series}");
+            assert!(body.contains(&format!("# TYPE {series} ")), "no TYPE for {series}");
+        }
+
+        assert!(body.contains("# TYPE toxi_request_duration_ms counter"));
+        assert!(body.contains("# TYPE toxi_requests_concurrent gauge"));
+    }
+}
+
+#[cfg(test)]
+mod gauge {
+    use super::*;
+
+    #[test]
+    fn an_unpaired_decrement_does_not_wrap() {
+        let registry = MetricsRegistry::new();
+        assert!(!registry.decrement_concurrent(), "there was nothing in flight");
+        assert_eq!(registry.concurrent_requests(), 0);
+    }
+
+    #[test]
+    fn a_paired_decrement_still_works() {
+        let registry = MetricsRegistry::new();
+        registry.increment_concurrent();
+        registry.increment_concurrent();
+        assert!(registry.decrement_concurrent());
+        assert_eq!(registry.concurrent_requests(), 1);
     }
 }

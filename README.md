@@ -234,11 +234,15 @@ let registry = MetricsRegistry::new();
 registry.increment_concurrent();
 registry.record_request("/api/users", 12, true);
 registry.record_request("/api/users", 40, false);
-registry.decrement_concurrent();
+assert!(registry.decrement_concurrent());
 
 let snapshot = registry.get_snapshot();
 let (count, success, errors, total_ms) = snapshot["/api/users"];
 assert_eq!((count, success, errors, total_ms), (2, 1, 1, 52));
+assert_eq!(registry.concurrent_requests(), 0);
+
+// A decrement with no matching increment stops at zero and says so.
+assert!(!registry.decrement_concurrent());
 assert_eq!(registry.concurrent_requests(), 0);
 ```
 
@@ -308,14 +312,15 @@ assert!(body.contains(r#"toxi_requests_total{path="/health",result="success"}"#)
 assert!(body.contains("toxi_requests_concurrent"));
 ```
 
-The series it emits:
+The series it emits, each with its own `# HELP` and `# TYPE` and all of
+its samples together:
 
-| Series | Labels | Meaning |
-|---|---|---|
-| `toxi_requests_total` | `path`, `result` (`success` or `error`) | requests by outcome |
-| `toxi_request_count` | `path` | requests, both outcomes |
-| `toxi_request_duration_ms` | `path` | summed duration, not an average |
-| `toxi_requests_concurrent` | none | in flight right now |
+| Series | Type | Labels | Meaning |
+|---|---|---|---|
+| `toxi_requests_total` | counter | `path`, `result` (`success` or `error`) | requests by outcome |
+| `toxi_request_count` | counter | `path` | requests, both outcomes |
+| `toxi_request_duration_ms` | counter | `path` | summed duration, not an average |
+| `toxi_requests_concurrent` | gauge | none | in flight right now |
 
 Serving it is three lines:
 
@@ -327,13 +332,15 @@ use toxi_utils::render_prometheus;
 serve(render_prometheus());
 ```
 
-Two cautions. `toxi_request_duration_ms` is a running total and Prometheus
-will read it as a gauge unless you declare otherwise, so graph
+`toxi_request_duration_ms` is declared a counter, because it is a running
+total and not an average, so graph
 `rate(toxi_request_duration_ms[5m]) / rate(toxi_request_count[5m])` for a
-mean rather than the raw value. And label values are written out as they
-were recorded, with no escaping, so a key containing a quote, a backslash or
-a newline produces text Prometheus will not parse. Request paths cannot carry
-those characters, but a key you invent can.
+mean rather than the raw value.
+
+Label values are escaped: a backslash becomes `\\`, a double quote `\"`
+and a line feed `\n`, so a key holding any of them still renders as one
+parseable sample on one line. Request paths cannot carry those characters,
+but a key you invent can.
 
 ## 4.0.0
 
