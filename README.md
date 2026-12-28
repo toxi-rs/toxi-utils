@@ -140,7 +140,7 @@ None. Everything is always available.
 
 ## More
 
-- [docs/reference.md](docs/reference.md): every function, the exact rules
+- [docs/reference.md](https://github.com/toxi-rs/toxi-utils/blob/main/docs/reference.md): every function, the exact rules
   each check uses, and the Prometheus series.
 
 [Docs](https://rust-toxi.dev/docs/toxi-utils) ·
