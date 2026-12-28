@@ -1,41 +1,38 @@
 //! # Toxi Utils
 //!
-//! Small helpers the rest of Toxi uses: dates, ids, string munging,
-//! validation predicates and a request metrics registry. No HTTP, no async,
-//! no dependency on the rest of the framework.
+//! Small helpers for everyday web work: dates, ids, slugs, simple
+//! validation checks and request metrics you can serve to Prometheus.
 //!
 //! ```rust
-//! use toxi_utils::generate_uuid;
+//! use toxi_utils::{generate_uuid, is_email, slugify};
 //!
 //! let id = generate_uuid();
 //! assert_eq!(id.len(), 36);
+//! assert!(is_email("user@example.com"));
+//! assert_eq!(slugify("Hello World!"), "hello-world");
 //! ```
-//!
-//! ## Where to look
 //!
 //! | Module | What is in it |
 //! |---|---|
 //! | [`date`] | `now`, `format_date`, `parse_date`, timestamps, `is_expired` |
 //! | [`id`] | UUIDs, short ids, numeric ids |
 //! | [`string`] | `slugify`, `truncate`, `capitalize`, case conversion |
-//! | [`validation`] | email, URL, phone, alphanumeric and length predicates |
-//! | [`metrics`] | per route counters and Prometheus rendering |
+//! | [`validation`] | email, URL, phone, alphanumeric and length checks |
+//! | [`metrics`] | per route counters and Prometheus output |
 //!
-//! ## What this crate is not
-//!
-//! The validators are predicates, not a validation framework: they answer
-//! yes or no and carry no reason. [`string::random_string`],
-//! [`id::generate_short_id`] and [`id::generate_numeric_id`] are for slugs,
-//! fixtures and one time codes, and none of them enforces a minimum length;
-//! a token that has to resist guessing belongs in
-//! `toxi_security::secure_token`. Nothing here opens a socket, reads a file
-//! or touches an environment variable.
-//!
-//! The README has the long form, including every edge the predicates have.
+//! The validation functions check the shape of a value and return `bool`.
+//! The id and random string generators take any length; for secret tokens
+//! use `toxi_security::secure_token`.
 
+/// The README and the pages under `docs/` are compiled by `cargo test --doc`.
 #[cfg(doctest)]
-#[doc = include_str!("../README.md")]
-pub struct ReadmeExamples;
+mod prose {
+    #[doc = include_str!("../README.md")]
+    pub struct Readme;
+
+    #[doc = include_str!("../docs/reference.md")]
+    pub struct Reference;
+}
 
 /// Date and time utilities, `now`, `format_date`, `parse_date`, timestamps, expiry checks
 ///
