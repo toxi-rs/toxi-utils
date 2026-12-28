@@ -13,6 +13,7 @@ which remains the full documentation hub.
 - `render_prometheus` gives each series its own `# HELP` and `# TYPE` with its samples grouped together. `toxi_request_duration_ms` is typed as a counter.
 - `render_prometheus` escapes `\`, `"` and newlines in label values.
 - Removed the unused `serde`, `serde_json` and `thiserror` dependencies.
+- The minimum supported Rust version is now 1.89.
 
 ### Documentation
 
