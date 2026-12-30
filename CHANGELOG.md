@@ -6,6 +6,8 @@ which remains the full documentation hub.
 
 ## 4.0.0 - 2026-12-18
 
+Metrics with bounded memory however many paths you serve, and cleaner Prometheus output.
+
 ### Changed
 
 - **Breaking:** `MetricsRegistry::decrement_concurrent` returns `bool`: `false` when there was nothing to take away. The gauge never goes below zero. Calling it as a statement still works.
